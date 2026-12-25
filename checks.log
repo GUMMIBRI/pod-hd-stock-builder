@@ -1,0 +1,5 @@
+python -B test_builder.py
+HD Pro X stock build verified, overwrite, wrong-device and truncated file rejected
+HD500X stock build verified, overwrite, wrong-device and truncated file rejected
+CFG field names only, UTF-8 and UTF-16, comments, unrelated keys and value redaction passed
+HD check button, file selection and Manager cancel passed. Requested dimensions: 591 639

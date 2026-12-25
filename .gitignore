@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.[pP][hH][fF]
+*.[cC][fF][gG]
+*.[aA][eE][tT]
+*.fus
+*.zip
+.env

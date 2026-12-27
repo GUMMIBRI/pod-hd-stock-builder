@@ -13,3 +13,12 @@ Stock layout per device  |  440 full and 436 preamp replacement choices by size,
 Independent workshop comparison  |  91 model records checked in both sample outputs
 Tweed B-Man Nrm to Line 6 Doom full and pre  |  P26 matched the earlier offline reference build
 Hardware acceptance and audio untested
+
+Free HD custom image import (source)
+python -B -m unittest -v test_custom test_slots test_phf_report  |  16 passed
+python -B test_builder.py  |  stock utility tests passed
+python -B "HD Builder.pyw" --self-test  |  exit 0
+HD500X and HD Pro X  |  edits reopened without a project, second edits verified
+Custom test fixtures  |  names, extra rows, shared records, unknown chunks and payload extensions
+Firehawk FX, Firehawk 1500, AMPLIFi TT  |  experimental text inspection
+Offline checks only. Hardware behavior and audio untested.

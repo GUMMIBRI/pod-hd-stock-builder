@@ -1,33 +1,46 @@
-# POD HD amp slot editor
+# Free HD • POD HD amp editor
 
-Choose which stock amp runs in each of 30 full amp slots and 30 preamp slots in an experimental POD HD500X or HD Pro X 2.62 image. The editor works offline on Windows.
+Open a customized POD HD image, change one amp, and keep your earlier work. The editor reads the names and records in the file you open. You can start from an existing export without its project file or a stock copy.
 
 **Research preview. Do not flash the exported files.** Device acceptance, on-device names, preset compatibility, DSP accounting after a swap, and audio are untested.
 
 ## Start
 
-Extract the [Windows preview](https://github.com/GUMMIBRI/pod-hd-stock-builder/releases/tag/v0.2.0-preview.1) and open **POD-HD-Amp-Editor.exe**. From source, use **Start HD Builder.cmd** with Python 3.11 and Tkinter. Supply your own original stock file for each device you want to edit.
+Use **Start HD Builder.cmd** in this source checkout with Python 3.11 and Tkinter on Windows. The [older Windows preview](https://github.com/GUMMIBRI/pod-hd-stock-builder/releases/tag/v0.2.0-preview.1) predates custom firmware import.
 
-| Target | Stock file |
+1. Click **Open firmware** or press Ctrl+O. Choose a .phf, .phf.offline or .phf.free file. Choose **All files** for another extension. The editor identifies the device from the file.
+2. Look at **In file** for the current amp in each slot. **File details → All records** shows the full directory, including records outside the editable set.
+3. Drag an amp from the library onto a slot. **Restore slot** returns to the amp in the opened file. **Changes only** shows this editing session's changes.
+4. Choose **Build offline image** and pick a fresh filename. Open that new image directly the next time you want to change something.
+
+**Save project** stores only your new assignments. To resume a project or a build report, open the same input firmware first, then click **Open project**. The editor checks the input fingerprint to avoid applying assignments to another version. Old projects still work with their original firmware.
+
+## Supported files
+
+| Tested HD layout | Example original filename |
 | --- | --- |
 | POD HD500X | P25-2.62.00.phf |
 | POD HD Pro X | P26-2.62.00.phf |
 
-The editor looks beside the app, then in its `firmware` subfolder, then in your Downloads folder. It checks SHA-256 before selecting a file. Use **Firmware files** to see the selected path, browse manually or rescan.
+The editor searches beside the app, in its `firmware` subfolder and in Downloads. At startup it prefers a known original, then a compatible custom file. **Open firmware** always uses your explicit selection. **File details → Rescan** looks for missing files while keeping your open work.
+
+Editing is available on compatible HD500X and HD Pro X images with the recognized HD amp directory. The editor recognizes up to 30 full and 30 preamp destinations by menu ID. It preserves added records, other sections, and unfamiliar data outside the selected records. Shared destinations are read-only. A new name does not prove which model is running on hardware.
+
+Other formats open in **Experimental • Read only**. This includes unverified HD300, HD400 and HD500 layouts. Compatible Firehawk and AMPLIFi TMF files also show a partial list of possible amp identifiers. Unknown formats receive a file summary. Closing inspection returns to your existing project. There is no NAM runtime or conversion. Files over 32 MiB receive a summary only. The editor limits decompressed payloads to 64 MiB.
 
 ## Choose your amps
 
 1. Select your device, then **Full** or **Pre**. Each device keeps its own project in memory.
-2. Select a slot on the left. The right side lists original amps that fit the selected record. Search by name or clear **Fits** to see larger candidates and their byte overage.
+2. Select a slot on the left. The library shows amps in the opened image, numbered by source slot so you can tell duplicates apart. Search by name or clear **Fits** to see larger candidates and their byte overage.
 3. Drag a library amp onto a slot, double-click a library row, or click **Assign amp**. For example, try Bomber Uber in the Tweed B-Man Nrm full slot. Its preamp is 552 bytes too large for the corresponding Pre slot. Select the Pre tab to make a separate choice.
-4. Use **Changes only** to review the current tab. **Restore slot** resets one assignment. **Undo** reverses the last edit for the selected device. Ctrl+F searches, Ctrl+S saves and Ctrl+O opens a project.
+4. **Undo** reverses the last edit for the selected device. Ctrl+F searches, Ctrl+S saves and Ctrl+O opens firmware or a project.
 5. **Save project** creates a new JSON file. **Build offline image** creates a new `.phf.offline` file plus a JSON report you can reopen as a project. Choose fresh names for each export.
 
 ## How the preview works
 
-Each assignment reads the original amp's descriptor and parameter data from the selected device image. The output retains the destination's menu ID. The builder pads smaller replacements, rebuilds the outer container, checks its size and checksum, then reads all 60 editable records again. It checks that the rest of the decompressed image matches stock. The JSON report lists the selected amps, record sizes, padding and image hashes.
+Each assignment uses the source record as it appeared when the file opened. The destination keeps its menu ID. The builder can reuse zero padding within a known allocation left by a smaller replacement. It checks the directory bounds and overlap, rebuilds the outer container, verifies the payload length and checksum, and reads back the assignments. It compares every other decompressed byte with the opened image. The JSON report records the changes and both image fingerprints.
 
-Only the original 30 stock amp pairs are editable. The editor recognizes Firehawk FX 1.30, Firehawk 1500 1.30 and AMPLIFi TT 2.61 files as references. Converting those models, including Mississippi Criminal, still requires verified HD routing and control mappings. Pack activation and pack models are outside this preview.
+Stock tools and the diagnostic scripts below still check exact originals. Pack activation is outside this editor.
 
 ### DSP estimates
 
@@ -72,7 +85,7 @@ The legacy filename `build_custom.py` now opens the report command. The old `--p
 
 ## Reproduce the offline checks
 
-With both originals available, run `python -B test_slots.py` for the slot editor. To rebuild the Windows preview on Windows with PyInstaller 6.22.3, run the following in PowerShell.
+With both originals available, run `python -B -m unittest test_slots test_custom test_phf_report`. The tests generate temporary custom files for both devices, reopen them without a project, edit a different slot and compare the rest of the image. TMF name checks run when all three reference files are present. To rebuild the Windows preview with PyInstaller 6.22.3, run the following in PowerShell.
 
 ```powershell
 python -m PyInstaller --onefile --windowed --name POD-HD-Amp-Editor --add-data "stock_catalog.csv:." "HD Builder.pyw"

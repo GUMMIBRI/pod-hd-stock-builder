@@ -1,21 +1,16 @@
-"""Offline, stock-to-stock experiments for the 30 original HD amp pairs.
-
-Adapted from the workshop's pro_bank and codec. Only pristine P25/P26 2.62
-images are inputs. A project contains amp names, never binary edits.
-"""
+"""Offline assignments relative to an immutable snapshot of the opened HD image."""
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 import hashlib
 import json
 import struct
 import sys
-import zlib
-
-from phf_report import load_catalog, read_chunks
-from stock import MODELS, check_image, stock_file
+from firmware import Container, PRODUCT, read_image, require, word
+from phf_report import load_catalog
+from stock import MODELS, stock_file
 
 APP = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
-PRODUCT = {"HD500X": 0x140005, "HD Pro X": 0x140006}
 REFERENCE = load_catalog()
 NAMES = tuple(row["model"] for row in REFERENCE[:30])
 PRE = " Pre"
@@ -33,57 +28,48 @@ SOURCES = {
 
 
 def discover(folders=None):
-    """Prefer the first verified file. An invalid duplicate cannot hide a valid one."""
+    """Prefer stock for startup, then use the first readable custom HD image."""
     if folders is None:
         folders = (APP, APP / "firmware", Path.home() / "Downloads")
     targets = {name: (stock_file(name), digest) for name, (_, digest) in MODELS.items()}
     targets.update(SOURCES)
     by_digest = {digest: name for name, (_, digest) in targets.items()}
     by_filename = {filename.casefold(): name for name, (filename, _) in targets.items()}
-    sizes = {912996, 915214, 1135120, 1079988, 711670}
     found = {}
+    custom = {}
     for folder in folders:
         try:
             candidates = sorted(
-                (p for p in folder.iterdir() if p.suffix.lower() in (".phf", ".tmf")),
+                (p for p in folder.iterdir() if p.name.lower().endswith(
+                    (".phf", ".tmf", ".phf.offline", ".phf.free"))),
                 key=lambda p: (p.name.casefold() not in by_filename, p.name.casefold()),
             )
         except OSError:
             continue
         for path in candidates:
             try:
-                if path.is_symlink() or not path.is_file() or path.stat().st_size not in sizes:
+                if path.is_symlink() or not path.is_file():
                     continue
-                digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            except OSError:
+                image = read_image(path)
+                digest = hashlib.sha256(image).hexdigest()
+                name = by_digest.get(digest)
+                if name:
+                    if by_filename.get(path.name.casefold(), name) == name:
+                        found.setdefault(name,path)
+                elif path.suffix.lower() != ".tmf":
+                    device = Container.parse(image).device
+                    if device in MODELS and device not in found and device not in custom:
+                        Bank(device,path)
+                        custom[device] = path
+            except (OSError,ValueError):
                 continue
-            name = by_digest.get(digest)
-            if name and name not in found and path.suffix.lower() == Path(targets[name][0]).suffix:
-                if by_filename.get(path.name.casefold(), name) == name:
-                    found[name] = path
-    return found
-
-
-def require(condition, reason):
-    if not condition:
-        raise ValueError(reason)
-
-
-def word(data, offset):
-    return struct.unpack_from(">I", data, offset)[0]
-
-
-def checksum(data):
-    return hashlib.md5(data, usedforsecurity=False).digest()
+    return {**custom, **found}
 
 
 def unpack(image, device):
-    chunks = read_chunks(image)
-    require(word(image, 28) == PRODUCT[device], "Product mismatch")
-    stream = zlib.decompress(chunks[b"data"])
-    require(len(stream) == word(image, 36) and checksum(stream) == image[40:56],
-            "Image length or checksum mismatch")
-    return stream
+    container = Container.parse(image)
+    require(container.device == device and device in PRODUCT, "Product mismatch")
+    return container.unpack()
 
 
 @dataclass(frozen=True)
@@ -93,32 +79,97 @@ class Entry:
     record: int
     end: int
     name: str
+    capacity: int
+    shared: bool
 
     @property
     def size(self):
         return self.end - self.record - 8
 
 
-def read_bank(stream):
-    """Read just the original full and preamp pairs in the verified 2.62 layout."""
-    base = len(stream) - 1_035_904
-    require(stream[base:base+4] == b"L6TD" and word(stream, base+24) == 91, "Wrong catalog")
-    directory = base + word(stream, base+28)
+# IDs identify destinations even when their names, contents or directory order change.
+FULL_IDS = (5,6,8,14,20,1,2,3,4,18,0,16,17,9,10,85,88,12,13,21,23,11,25,82,94,97,100,103,106,91)
+SLOT_KEYS = {0x70000 + code + (27 if code < 32 else 1) * bool(suffix): name+suffix
+             for code,name in zip(FULL_IDS,NAMES,strict=True) for suffix in ("",PRE)}
+STOCK_SIZES = dict(zip(NAMES + tuple(n+PRE for n in NAMES), (
+    5040,5424,5448,4032,5040,6128,6144,5448,5912,5840,4896,4264,6464,5984,6048,
+    6456,6320,6016,6016,5312,5912,6464,5728,5200,5592,5672,6392,5776,6384,5320,
+    3072,3504,3928,3568,3256,3952,3968,3488,3856,3984,3056,2928,4904,4072,4136,
+    4224,3832,4296,4296,3880,4504,4728,4152,3680,3736,3744,4800,3776,4760,3248
+), strict=True))
+
+
+def embedded_name(stream, start):
+    raw = b"".join(stream[p:p+4][::-1] for p in range(start+48, start+80, 4))
+    text = raw.split(b"\0", 1)[0].decode("utf-8", errors="replace")
+    return "".join(c if c.isprintable() else "?" for c in text).strip() or "(unnamed)"
+
+
+def read_directory(stream):
+    # A rebuilt image can have extra data either side of the model section.
+    candidates = []
+    require(stream.count(b"L6TD") <= 256, "Too many candidate amp directories.")
+    pos = stream.find(b"L6TD")
+    while pos != -1 and pos+40 <= len(stream):
+        count, offset, _, limit = struct.unpack_from(">4I", stream, pos+24)
+        if 1 <= count <= 4096 and 40 <= offset and offset+16*count <= limit <= len(stream)-pos:
+            candidates.append((pos, count, pos+offset, pos+limit))
+            require(len(candidates) == 1, "Ambiguous amp directories.")
+        pos = stream.find(b"L6TD", pos+4)
+    require(candidates, "No compatible HD amp directory found.")
+    base, count, directory, limit = candidates[0]
+    floor = directory + count*16
+    records = []
+    for i in range(count):
+        code, _, descriptor, data = struct.unpack_from(">4I", stream, directory+i*16)
+        start, record = base+descriptor, base+data
+        require(floor <= start <= limit-80 and floor <= record <= limit-8,
+                f"Invalid offsets in directory entry {i+1}.")
+        end = record + 8 + word(stream, record+4)
+        require(record+8 <= end <= limit, f"Invalid record length in entry {i+1}.")
+        records.append((code,start,record,end))
+
+    # Other rows may share a descriptor or data. Never edit through an alias.
+    occurrences = Counter(row[0] for row in records)
     entries = {}
-    for i, name in enumerate(NAMES):
-        for slot, label in ((i, name), (i+50, name+PRE)):
-            code, _, start, record = struct.unpack_from(">4I", stream, directory + slot*16)
-            start += base
-            record += base
-            end = record + 8 + word(stream, record+4)
-            require(directory+91*16 <= start < record < end <= len(stream)
-                    and word(stream, start) == code and stream[record:record+4] == b"6SMD",
-                    "Invalid slot structure")
-            raw = b"".join(stream[p:p+4][::-1] for p in range(start+48, start+80, 4))
-            entries[label] = Entry(code, start, record, end, raw.split(b"\0")[0].decode("ascii"))
-    ordered = sorted(entries.values(), key=lambda e: e.start)
-    require(all(a.end <= b.start for a, b in zip(ordered, ordered[1:])), "Overlapping slots")
-    return entries
+    inventory = []
+    for index,(code,start,record,end) in enumerate(records):
+        key = SLOT_KEYS.get(code)
+        name = embedded_name(stream,start)
+        if (occurrences[code] != 1 or start+80 > record or word(stream,start) != code
+                or stream[record:record+4] != b"6SMD" or end == record+8):
+            # A custom directory can include nonstandard rows alongside ordinary
+            # HD amps. Keep them visible and account for their space, but do not
+            # interpret their contents as interchangeable descriptors.
+            key = None
+        inventory.append((index+1, code, name, key))
+        if key is None:
+            continue
+        boundary = limit
+        shared = False
+        for j,(_,h,r,e) in enumerate(records):
+            if j == index:
+                continue
+            # Bound an opaque descriptor by its record, or at least its name area.
+            for lo,hi in ((h,max(h+80,r)),(r,e)):
+                if lo < end and hi > start:
+                    shared = True
+                if lo >= end:
+                    boundary = min(boundary,lo)
+        size = end-record-8
+        capacity = size
+        # Prior editor exports zero-fill smaller replacements. Reuse only the
+        # original allocation, never alignment bytes or nonzero extensions.
+        original_end = record+8+STOCK_SIZES[key]
+        if end < original_end <= boundary and not any(stream[end:original_end]):
+            capacity = STOCK_SIZES[key]
+        entries[key] = Entry(code,start,record,end,name,capacity,shared)
+    require(entries, "This image uses a different HD slot layout.")
+    return entries, inventory
+
+
+def read_bank(stream):
+    return read_directory(stream)[0]
 
 
 def write_new(path, payload):
@@ -134,24 +185,36 @@ def write_new(path, payload):
 
 class Bank:
     def __init__(self, device, path):
-        self.device = device
         self.source = Path(path)
-        self.image = check_image(device, path)
-        self.stream = unpack(self.image, device)
-        self.entries = read_bank(self.stream)
-        by_name = {row["model"]: row["reference_sha256"] for row in REFERENCE}
-        for name, entry in self.entries.items():
-            digest = hashlib.sha256(self.stream[entry.record:entry.end]).hexdigest()
-            require(entry.name == name and digest == by_name[name], f"Unexpected stock record for {name}")
+        self.image = read_image(path)
+        self.container = Container.parse(self.image)
+        self.device = self.container.device
+        require(self.device in PRODUCT, "Experimental format. No compatible HD editor for this product.")
+        require(device is None or self.device == device, "Product mismatch")
+        self.digest = hashlib.sha256(self.image).hexdigest()
+        self.is_stock = self.digest == MODELS[self.device][1]
+        self.stream = self.container.unpack()
+        self.entries, self.inventory = read_directory(self.stream)
+        self.costs = {}
+        references = {row["model"]:row["reference_sha256"] for row in REFERENCE}
+        for key, entry in self.entries.items():
+            if (entry.name in DSP and hashlib.sha256(self.stream[entry.record:entry.end]).hexdigest()
+                    == references[entry.name]):
+                self.costs[key] = DSP[entry.name]
+
+    def label(self, key):
+        return self.entries[key].name
 
     def issue(self, target, source):
         if not isinstance(source, str) or target not in self.entries or source not in self.entries:
-            return "Choose an original base amp."
+            return "Choose a slot in the opened image."
         a, b = self.entries[target], self.entries[source]
+        if a.shared:
+            return "Shared record. This slot is read-only."
         if target.endswith(PRE) != source.endswith(PRE) or a.record-a.start != b.record-b.start:
             return "Choose the same amp type."
-        if b.size > a.size:
-            return f"{target} needs {b.size-a.size:,} more bytes."
+        if b.size > a.capacity:
+            return f"{a.name} needs {b.size-a.capacity:,} more bytes."
         return ""
 
     def validate(self, plan):
@@ -164,37 +227,35 @@ class Bank:
     def load(self, path):
         require(path.stat().st_size < 65536, "Oversized project")
         doc = json.loads(path.read_text(encoding="utf-8"))
-        require(type(doc) is dict and doc.get("format") == "pod-bank/1"
-                and doc.get("device") == self.device and doc.get("stock") == MODELS[self.device][1],
-                "Select a project for this device and firmware.")
+        require(type(doc) is dict and doc.get("device") == self.device and
+                ((doc.get("format") == "pod-bank/1" and self.is_stock and doc.get("stock") == self.digest)
+                 or (doc.get("format") == "pod-bank/2" and doc.get("source_sha256") == self.digest)),
+                "Open the exact source image used for this project first.")
         self.validate(doc.get("assignments"))
         return doc["assignments"]
 
     def project(self, plan):
         self.validate(plan)
-        return dict(format="pod-bank/1", device=self.device, stock=MODELS[self.device][1],
+        return dict(format="pod-bank/2", device=self.device, source_sha256=self.digest,
+                    source_filename=self.source.name,
                     assignments=dict(plan))
 
     def assemble(self, plan):
         self.validate(plan)
         require(plan, "Assign an amp before building.")
-        require(hashlib.sha256(self.source.read_bytes()).hexdigest() == MODELS[self.device][1],
-                "Stock file changed. Rescan the firmware folders.")
+        require(read_image(self.source) == self.image, "Source file changed. Reopen it before building.")
         modified = bytearray(self.stream)
         for target, source in plan.items():
             dst, src = self.entries[target], self.entries[source]
             # Keep the menu ID. Always read from the original for multi-slot plans.
             blob = self.stream[src.start+4:src.end]
-            modified[dst.start+4:dst.end] = blob.ljust(dst.end-dst.start-4, b"\0")
-        compressed = zlib.compress(modified, 9)
-        image = bytearray(self.image[:104] + compressed + bytes(len(compressed) % 2))
-        struct.pack_into(">I", image, 4, len(image)-8)
-        image[40:56] = checksum(modified)
-        struct.pack_into(">I", image, 100, len(compressed))
-        result = bytes(image)
+            end = dst.record+8+max(dst.size,src.size)
+            modified[dst.start+4:end] = blob.ljust(end-dst.start-4, b"\0")
+        result = self.container.replace(modified)
         after = unpack(result, self.device)
         require(after == modified, "Container round trip failed")
         actual = read_bank(after)
+        require(actual.keys() == self.entries.keys(), "Slot layout changed during export.")
         reversed_stream = bytearray(after)
         changes = []
         for name, dst in self.entries.items():
@@ -205,13 +266,14 @@ class Bank:
                     and after[entry.start+4:entry.end] == self.stream[src.start+4:src.end]
                     and not any(after[entry.end:dst.end]), f"Readback failed for {name}")
             if name in plan:
-                reversed_stream[dst.start+4:dst.end] = self.stream[dst.start+4:dst.end]
-                changes.append(dict(slot=name, amp=src.name, parameter_bytes=src.size,
-                                    padding_bytes=dst.size-src.size))
+                end = max(entry.end,dst.end)
+                reversed_stream[dst.start+4:end] = self.stream[dst.start+4:end]
+                changes.append(dict(slot=name, previous_amp=dst.name, amp=src.name,
+                                    parameter_bytes=src.size, padding_bytes=dst.capacity-src.size))
         require(reversed_stream == self.stream, "Unexpected change outside the selected slots")
         report = self.project(plan)
         report.update(changes=changes, output_sha256=hashlib.sha256(result).hexdigest(),
-                      checks="60 base entries reread. All other uncompressed bytes match stock.",
+                      checks=f"{len(actual)} base entries reread. All other uncompressed bytes match the opened image.",
                       status="Offline experiment only. Device acceptance, DSP limits and audio untested.")
         return result, report
 

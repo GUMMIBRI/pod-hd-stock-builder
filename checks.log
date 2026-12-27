@@ -3,3 +3,22 @@ HD Pro X stock build verified, overwrite, wrong-device and truncated file reject
 HD500X stock build verified, overwrite, wrong-device and truncated file rejected
 CFG field names only, UTF-8 and UTF-16, comments, unrelated keys and value redaction passed
 HD check button, file selection and Manager cancel passed. Requested dimensions: 591 639
+
+Amp slot editor v0.2.0-preview.1
+python -B test_slots.py  |  6 passed including drag and drop, per-device assignments and disk readback
+python -B test_phf_report.py  |  3 passed
+python -B test_builder.py  |  original stock and file review tests passed
+POD-HD-Amp-Editor.exe --self-test  |  exit 0 on Windows x64 with both originals
+Stock layout per device  |  440 full and 436 preamp replacement choices by size, 368 matched pairs
+Independent workshop comparison  |  91 model records checked in both sample outputs
+Tweed B-Man Nrm to Line 6 Doom full and pre  |  P26 matched the earlier offline reference build
+Hardware acceptance and audio untested
+
+Free HD custom image import (source)
+python -B -m unittest -v test_custom test_slots test_phf_report  |  16 passed
+python -B test_builder.py  |  stock utility tests passed
+python -B "HD Builder.pyw" --self-test  |  exit 0
+HD500X and HD Pro X  |  edits reopened without a project, second edits verified
+Custom test fixtures  |  names, extra rows, shared records, unknown chunks and payload extensions
+Firehawk FX, Firehawk 1500, AMPLIFi TT  |  experimental text inspection
+Offline checks only. Hardware behavior and audio untested.

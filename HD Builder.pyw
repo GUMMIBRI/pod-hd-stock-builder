@@ -1,4 +1,4 @@
-"""Local Windows front end. Only unmodified stock images can be exported."""
+"""POD HD offline editor and original stock utility."""
 import os
 from pathlib import Path
 import subprocess
@@ -74,7 +74,7 @@ class Builder:
         for m,b in self.buttons.items():
             b.config(bg=BLUE if m==model else "#37444b",fg=BG if m==model else TEXT)
         pro=model=="HD Pro X"
-        self.snapshot.config(text=("Dec 23, 2026   ·   Main flash 2.62   /   USB 1.01   ·   Saved Pro X observations" if pro
+        self.snapshot.config(text=("Dec 23, 2026   ·   Main flash 2.62   /   USB 1.04   ·   Saved Pro X observations" if pro
                                    else "HD500X   ·   No saved hardware reading. Firmware and USB versions unknown."))
         for l in self.lines:
             l.config(text="Absent in Edit" if pro else "No live check")
@@ -140,7 +140,22 @@ class Builder:
                 self.status.config(text=str(exc))
 
 if __name__=="__main__":
+    import sys
+    from slot_editor import Editor
     root=tk.Tk()
-    Builder(root)
-    root.mainloop()
+    testing = "--self-test" in sys.argv
+    if testing:
+        root.withdraw()
+    editor=Editor(root, Builder)
+    if testing:
+        for device in MODELS:
+            editor.select(device)
+            root.update()
+            if not editor.bank or len(editor.slots.get_children()) != 30:
+                raise SystemExit(2)
+            editor.put("Tweed B-Man Nrm", "Bomber Uber")
+            editor.bank.assemble(editor.plan)
+        root.destroy()
+    else:
+        root.mainloop()
 

@@ -6,3 +6,11 @@ __pycache__/
 *.fus
 *.zip
 .env
+*.phf.offline
+*.phf.offline.json
+*.tmf
+*.vaf
+*.phf.free
+dist/
+build/
+*.spec

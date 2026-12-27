@@ -1,10 +1,41 @@
-# POD HD stock builder | 25 December 2026
+# POD HD amp slot editor
 
-This is an offline stock builder for HD Pro X and HD500X. No custom firmware or pack activation is included. The builder does not access a POD.
+Choose which stock amp runs in each of 30 full amp slots and 30 preamp slots in an experimental POD HD500X or HD Pro X 2.62 image. The editor works offline on Windows.
 
-## Use
+**Research preview. Do not flash the exported files.** Device acceptance, on-device names, preset compatibility, DSP accounting after a swap, and audio are untested.
 
-Extract the ZIP if necessary. Double-click **Start HD Builder.cmd** on Windows with Python 3.11 and Tkinter installed. Keep the files together.
+## Start
+
+Extract the [Windows preview](https://github.com/GUMMIBRI/pod-hd-stock-builder/releases/tag/v0.2.0-preview.1) and open **POD-HD-Amp-Editor.exe**. From source, use **Start HD Builder.cmd** with Python 3.11 and Tkinter. Supply your own original stock file for each device you want to edit.
+
+| Target | Stock file |
+| --- | --- |
+| POD HD500X | P25-2.62.00.phf |
+| POD HD Pro X | P26-2.62.00.phf |
+
+The editor looks beside the app, then in its `firmware` subfolder, then in your Downloads folder. It checks SHA-256 before selecting a file. Use **Firmware files** to see the selected path, browse manually or rescan.
+
+## Choose your amps
+
+1. Select your device, then **Full** or **Pre**. Each device keeps its own project in memory.
+2. Select a slot on the left. The right side lists original amps that fit the selected record. Search by name or clear **Fits** to see larger candidates and their byte overage.
+3. Drag a library amp onto a slot, double-click a library row, or click **Assign amp**. For example, try Bomber Uber in the Tweed B-Man Nrm full slot. Its preamp is 552 bytes too large for the corresponding Pre slot. Select the Pre tab to make a separate choice.
+4. Use **Changes only** to review the current tab. **Restore slot** resets one assignment. **Undo** reverses the last edit for the selected device. Ctrl+F searches, Ctrl+S saves and Ctrl+O opens a project.
+5. **Save project** creates a new JSON file. **Build offline image** creates a new `.phf.offline` file plus a JSON report you can reopen as a project. Choose fresh names for each export.
+
+## How the preview works
+
+Each assignment reads the original amp's descriptor and parameter data from the selected device image. The output retains the destination's menu ID. The builder pads smaller replacements, rebuilds the outer container, checks its size and checksum, then reads all 60 editable records again. It checks that the rest of the decompressed image matches stock. The JSON report lists the selected amps, record sizes, padding and image hashes.
+
+Only the original 30 stock amp pairs are editable. The editor recognizes Firehawk FX 1.30, Firehawk 1500 1.30 and AMPLIFi TT 2.61 files as references. Converting those models, including Mississippi Criminal, still requires verified HD routing and control mappings. Pack activation and pack models are outside this preview.
+
+### DSP estimates
+
+The DSP column uses the HD500X 2.62 weights published by u/atheeleon in [r/line6](https://www.reddit.com/r/line6/s/naKC3X6fbV) and the [linked data table](https://drive.google.com/file/d/1laEnSCl8Rj4VihdVLWic7LCKyeiqY6yn/view). The reported baseline is 11.6 out of 100, leaving 88.4 units across two amps, two cabs and eight effects. The preview compares the stock weights for one selected amp at a time. **Fits** checks storage in bytes. A storage match gives no assurance about runtime DSP load. The Pro X has no verified weights in this source.
+
+## Stock tools
+
+Open **Stock tools** to use the original utility.
 
 1. Select your POD. The Pro X observations are from the 23 December 2026 hardware report in the original local workshop. The HD500X has no saved live reading.
 2. **Turn on HD check** opens a read-only file picker. **Choose CFG or AET** lets you review another file. Only the first 64 KiB of a CFG are examined. The app identifies a Monkey catalog or reports recognized HD field names in text. AET identification uses the extension alone. No settings or license files are copied into a build or saved to a log.
@@ -40,5 +71,13 @@ The summary reads the outer chunks and compressed data from the selected file. T
 The legacy filename `build_custom.py` now opens the report command. The old `--pod-out` option never wrote firmware and now returns an explicit error. The report commands refuse to overwrite an existing CSV.
 
 ## Reproduce the offline checks
+
+With both originals available, run `python -B test_slots.py` for the slot editor. To rebuild the Windows preview on Windows with PyInstaller 6.22.3, run the following in PowerShell.
+
+```powershell
+python -m PyInstaller --onefile --windowed --name POD-HD-Amp-Editor --add-data "stock_catalog.csv:." "HD Builder.pyw"
+```
+
+The executable accepts `--self-test` to load both originals and verify one in-memory assignment per device, returning exit code zero on success.
 
 With both original files in your Windows Downloads folder, run `python -B test_builder.py` from this directory. It uses a hidden window, temporary stock exports and synthetic file samples. The manager launch is mocked. See checks.log for the run results and SHA256SUMS.txt for the delivery hashes. Hardware, audio and activation were not tested in this run.
